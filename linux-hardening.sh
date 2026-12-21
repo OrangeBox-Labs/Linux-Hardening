@@ -517,7 +517,7 @@ ssh_apply_pending_settings_with_consent() {
     name="${rest#*|}"
     directive="$name $desired"
     found=false
-    for rejected_directive in "${rejected[@]}"; do
+    for rejected_directive in "${rejected[@]:-}"; do
       [ "$directive" = "$rejected_directive" ] && found=true && break
     done
     [ "$found" = true ] || filtered_expected+=("$setting")
