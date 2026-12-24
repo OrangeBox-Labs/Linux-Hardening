@@ -30,6 +30,9 @@ grep -Fq 'disk_full_action' "$CIS" || fail "auditd debe comprobar las acciones a
 grep -Fq 'check_audit_low_space_warning' "$CIS" || fail "falta comprobar umbrales y acciones cuando el espacio audit es bajo"
 grep -Fq 'systemctl is-enabled rpcbind.socket' "$CIS" || fail "rpcbind debe comprobar servicio y socket"
 grep -Fq 'chkconfig --list "$service_name"' "$CIS" || fail "los estados de servicios deben soportar SysV"
+grep -Fq 'SysV init scripts commonly return 3 when a service is stopped' "$CIS" || fail "el helper SysV debe normalizar códigos como 3 (detenido)"
+grep -Fq 'cis_service_is_enabled ntp' "$CIS" || fail "EL6 debe reconocer ntp como alias del script de inicio del daemon ntpd"
+grep -Fq 'servicio SysV '\''$enabled_service'\'' habilitado al arranque' "$CIS" || fail "el estado NTP debe informar qué nombre de servicio SysV quedó habilitado"
 grep -Fq 'cis_service_is_enabled crond' "$CIS" || fail "cron debe verificarse con systemd o SysV"
 grep -Fq 'cis_service_is_enabled auditd' "$CIS" || fail "auditd debe verificarse con systemd o SysV"
 grep -Fq 'max_log_file activo no existe o no es un entero positivo' "$CIS" || fail "max_log_file debe validar un valor activo numérico";

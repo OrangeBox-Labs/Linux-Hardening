@@ -225,13 +225,19 @@ cis_service_is_enabled() {
 }
 
 cis_service_is_active() {
-  local service_name="$1"
+  local service_name="$1" rc=0
   if command -v systemctl >/dev/null 2>&1; then
     systemctl is-active --quiet "$service_name" >/dev/null 2>&1
     return $?
   fi
   command -v service >/dev/null 2>&1 || return 2
   service "$service_name" status >/dev/null 2>&1
+  rc=$?
+  # SysV init scripts commonly return 3 when a service is stopped.
+  # Normalize every non-zero status to "inactive" (1); reserve 2 for
+  # the case where the status tool itself is unavailable.
+  [ "$rc" -eq 0 ] && return 0
+  return 1
 }
 
 # Read the effective systemd config including drop-ins when systemd-analyze supports it.
@@ -1107,7 +1113,7 @@ check_issue_net_perms() {
 # 2.1.1 - ASEGURAR SINCRONIZACION DE TIEMPO EN USO
 # ==============================================
 check_ntpd_legacy() {
-  local active_rc=0 enabled_rc=0 peers="" selected=""
+  local active_rc=0 enabled_rc=0 alias_rc=0 peers="" selected="" enabled_service="ntpd"
   if ! rpm -q ntp >/dev/null 2>&1; then
     log_result "FAIL" "2.1.1 - Asegurar sincronizacion de tiempo en uso" "No está instalado chrony ni el cliente/daemon NTP legacy (paquete ntp)." "Instalar y configurar un servicio de sincronización de tiempo compatible con EL6; no instalar chrony a ciegas en esta generación." "$RED"
     return 1
@@ -1115,11 +1121,11 @@ check_ntpd_legacy() {
   cis_service_is_active ntpd
   active_rc=$?
   if [ "$active_rc" -eq 2 ]; then
-    log_result "WARN" "2.1.1 - Asegurar sincronizacion de tiempo en uso" "ntp está instalado, pero no se pudo verificar el estado de ntpd mediante SysV." "Revisar service ntpd status y los logs de /var/log/messages." "$YELLOW"
+    log_result "WARN" "2.1.1 - Asegurar sincronizacion de tiempo en uso" "ntp está instalado, pero no se pudo verificar el estado del daemon ntpd mediante SysV." "Revisar el servicio NTP y los logs de /var/log/messages." "$YELLOW"
     return 2
   fi
   if [ "$active_rc" -ne 0 ]; then
-    log_result "FAIL" "2.1.1 - Asegurar sincronizacion de tiempo en uso" "ntp está instalado, pero ntpd no está activo." "Revisar ntp.conf y el estado de ntpd antes de iniciarlo; no forzar un salto de reloj durante la auditoría." "$RED"
+    log_result "FAIL" "2.1.1 - Asegurar sincronizacion de tiempo en uso" "ntp está instalado, pero el daemon ntpd no está activo." "Revisar ntp.conf y el estado del servicio antes de iniciarlo; no forzar un salto de reloj durante la auditoría." "$RED"
     return 1
   fi
   if ! command -v ntpq >/dev/null 2>&1; then
@@ -1132,17 +1138,31 @@ check_ntpd_legacy() {
     log_result "WARN" "2.1.1 - Asegurar sincronizacion de tiempo en uso" "ntpd está activo, pero ntpq -pn no muestra una fuente seleccionada (*); no se puede confirmar sincronización." "Revisar conectividad, servidores de /etc/ntp.conf y ntpq -pn." "$YELLOW"
     return 2
   fi
+
   cis_service_is_enabled ntpd
   enabled_rc=$?
+  if [ "$enabled_rc" -ne 0 ]; then
+    # Some legacy deployments expose the SysV startup script as "ntp"
+    # while the daemon process and service status are named "ntpd".
+    cis_service_is_enabled ntp
+    alias_rc=$?
+    if [ "$alias_rc" -eq 0 ]; then
+      enabled_rc=0
+      enabled_service="ntp"
+    elif [ "$enabled_rc" -eq 2 ] && [ "$alias_rc" -ne 2 ]; then
+      enabled_rc="$alias_rc"
+    fi
+  fi
+
   if [ "$enabled_rc" -eq 2 ]; then
-    log_result "WARN" "2.1.1 - Asegurar sincronizacion de tiempo en uso" "ntpd está activo y tiene una fuente seleccionada ($selected), pero no se pudo verificar su habilitación al arranque." "Revisar chkconfig --list ntpd." "$YELLOW"
+    log_result "WARN" "2.1.1 - Asegurar sincronizacion de tiempo en uso" "ntpd está activo y tiene una fuente seleccionada ($selected), pero no se pudo verificar su habilitación al arranque." "Revisar chkconfig --list ntpd y chkconfig --list ntp." "$YELLOW"
     return 2
   fi
   if [ "$enabled_rc" -ne 0 ]; then
-    log_result "FAIL" "2.1.1 - Asegurar sincronizacion de tiempo en uso" "ntpd está activo y sincronizado con la fuente $selected, pero no está habilitado al arranque." "Habilitar el servicio para futuros reinicios: chkconfig ntpd on. No requiere reiniciar ntpd ahora." "$RED"
+    log_result "FAIL" "2.1.1 - Asegurar sincronizacion de tiempo en uso" "ntpd está activo y sincronizado con la fuente $selected, pero no se detectó habilitado ningún servicio SysV de NTP." "Verificar el nombre real de su script de inicio mediante chkconfig --list; no habilitar un servicio alternativo sin validar." "$RED"
     return 1
   fi
-  log_result "PASS" "2.1.1 - Asegurar sincronizacion de tiempo en uso" "ntpd activo, habilitado al arranque y con fuente seleccionada ($selected)." "" "$GREEN"
+  log_result "PASS" "2.1.1 - Asegurar sincronizacion de tiempo en uso" "ntpd activo, fuente seleccionada ($selected) y servicio SysV '$enabled_service' habilitado al arranque." "" "$GREEN"
   return 0
 }
 
