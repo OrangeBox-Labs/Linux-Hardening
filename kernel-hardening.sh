@@ -52,6 +52,7 @@ show_usage() {
 # CAMBIOS DELICADOS: CONSENTIMIENTO Y BACKUPS
 # ==============================================
 kernel_confirm_change() {
+  [ "${ORANGEBOX_ASSUME_YES:-0}" = "1" ] && { echo "[AUTO-YES] $1"; return 0; }
   local description="$1" effect="$2" answer=""
   printf '\n[WARN] Cambio de límite/kernel: %s\n' "$description"
   printf 'Qué hace/riesgo: %s\n' "$effect"
@@ -128,6 +129,7 @@ kernel_write_limit() {
 check_sysctl_param() {
   local param="$1" expected="$2" description="$3"
   local SYSCTL_FILE="/etc/sysctl.d/zzzzzzzz-orangebox-sysctl-overrides.conf"
+  [ "${ORANGEBOX_OS_VERSION:-}" = "6" ] && SYSCTL_FILE="/etc/sysctl.conf"
   if [ "$param" = "kernel.unprivileged_bpf_disabled" ]; then
     if sysctl_safe_apply_bpf_policy "$SYSCTL_FILE" "/var/backups/orangebox-kernel-hardening" "$AUTO_FIX" "" ""; then
       [ "$SYSCTL_SAFE_CHANGED" = true ] && FIXED=$((FIXED + 1))
