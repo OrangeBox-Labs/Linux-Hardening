@@ -219,7 +219,7 @@ apply_mount_options_from_fstab() {
   fi
 
   rm -f "$rollback"
-  echo "[✓] systemd recargado y $mount_point validado mediante mount -o remount sin opciones adicionales."
+  echo "[✓] /etc/fstab validado y $mount_point comprobado mediante mount -o remount."
   return 0
 }
 
@@ -483,7 +483,7 @@ check_mount_options() {
 apply_sticky_bit() {
   echo -e "\n${BLUE}[*] Verificando sticky bit...${NC}"
   local sticky_issues safe_issues review_issues path effect rc=0
-  sticky_issues="$(df --local -P 2>/dev/null | awk '{if (NR!=1) print $6}' | xargs -I '{}' find '{}' -xdev -type d \\( -perm -0002 -a ! -perm -1000 \\) 2>/dev/null)"
+  sticky_issues="$(df --local -P 2>/dev/null | awk '{if (NR!=1) print $6}' | xargs -I '{}' find '{}' -xdev -type d \( -perm -0002 -a ! -perm -1000 \) 2>/dev/null)"
   if [ -z "$sticky_issues" ]; then
     echo -e "${GREEN}[✓] Todos los directorios world-writable tienen sticky bit${NC}"
     return 0
