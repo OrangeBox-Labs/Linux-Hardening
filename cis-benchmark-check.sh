@@ -31,6 +31,7 @@ CIS_OS_MAJOR=""
 PASSED=0
 FAILED=0
 WARN=0
+NOT_APPLICABLE=0
 CIS_PROFILE="No determinado"
 CIS_PROFILE_STATUS="Perfil oficial no mapeado"
 CIS_PROFILE_VERSION=""
@@ -134,11 +135,11 @@ run_test() {
     return 0
   else
     local exit_code=$?
-    if [ $exit_code -eq 2 ]; then
-      WARN=$((WARN + 1))
-    else
-      FAILED=$((FAILED + 1))
-    fi
+    case "$exit_code" in
+      2) WARN=$((WARN + 1)) ;;
+      3) NOT_APPLICABLE=$((NOT_APPLICABLE + 1)) ;;
+      *) FAILED=$((FAILED + 1)) ;;
+    esac
     return 1
   fi
 }
@@ -162,16 +163,24 @@ is_system_account() {
 # inspect the complete active mount table and match TARGET exactly instead.
 cis_mount_is_exact() {
   local mountpoint="$1"
-  command -v findmnt >/dev/null 2>&1 || return 2
-  findmnt -rn -o TARGET 2>/dev/null |
-    awk -v expected="$mountpoint" '$0 == expected { found=1 } END { exit(found ? 0 : 1) }'
+  if command -v findmnt >/dev/null 2>&1; then
+    findmnt -rn -o TARGET 2>/dev/null |
+      awk -v expected="$mountpoint" '$0 == expected { found=1 } END { exit(found ? 0 : 1) }'
+    return $?
+  fi
+  [ -r /proc/mounts ] || return 2
+  awk -v expected="$mountpoint" '$2 == expected { found=1; exit } END { exit(found ? 0 : 1) }' /proc/mounts
 }
 
 cis_mount_option_enabled() {
   local mountpoint="$1" option="$2" options=""
-  cis_mount_is_exact "$mountpoint" || return 1
-  options="$(findmnt -rn -o TARGET,OPTIONS 2>/dev/null |
-    awk -v expected="$mountpoint" '$1 == expected { print $2; exit }')"
+  cis_mount_is_exact "$mountpoint" || return $?
+  if command -v findmnt >/dev/null 2>&1; then
+    options="$(findmnt -rn -o TARGET,OPTIONS 2>/dev/null |
+      awk -v expected="$mountpoint" '$1 == expected { print $2; exit }')"
+  else
+    options="$(awk -v expected="$mountpoint" '$2 == expected { print $4; exit }' /proc/mounts 2>/dev/null)"
+  fi
   [ -n "$options" ] || return 1
   case ",$options," in
     *,"$option",*) return 0 ;;
@@ -200,6 +209,29 @@ cis_file_has_kernel_argument() {
   local file="$1" argument="$2"
   [ -r "$file" ] || return 2
   cis_stream_has_kernel_argument "$argument" < "$file"
+}
+
+# Service state helpers for both systemd and legacy SysV init.
+# Return codes: 0=yes, 1=no, 2=state cannot be determined.
+cis_service_is_enabled() {
+  local service_name="$1" output=""
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl is-enabled "$service_name" >/dev/null 2>&1
+    return $?
+  fi
+  command -v chkconfig >/dev/null 2>&1 || return 2
+  output="$(chkconfig --list "$service_name" 2>/dev/null)" || return 1
+  printf '%s\n' "$output" | grep -Eq '(^|[[:space:]])(3|4|5):on([[:space:]]|$)'
+}
+
+cis_service_is_active() {
+  local service_name="$1"
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl is-active --quiet "$service_name" >/dev/null 2>&1
+    return $?
+  fi
+  command -v service >/dev/null 2>&1 || return 2
+  service "$service_name" status >/dev/null 2>&1
 }
 
 # Read the effective systemd config including drop-ins when systemd-analyze supports it.
@@ -760,7 +792,17 @@ check_aide_timer() {
 # 1.4.1 - ASEGURAR CONTRASEÑA DE BOOTLOADER
 # ==============================================
 check_grub_password() {
-  if grep -q "^password" /boot/grub2/grub.cfg 2>/dev/null || grep -q "set superusers" /boot/grub2/grub.cfg 2>/dev/null; then
+  local cfg="/boot/grub2/grub.cfg"
+  if [ "${CIS_OS_MAJOR:-0}" = "6" ]; then
+    cfg="/boot/grub/grub.conf"
+    if [ -r "$cfg" ] && grep -Eq '^[[:space:]]*password[[:space:]]+--(md5|encrypted)([[:space:]]|$)' "$cfg"; then
+      log_result "PASS" "1.4.1 - Asegurar contraseña de bootloader configurada" "Directiva de contraseña detectada en GRUB Legacy ($cfg)." "" "$GREEN"
+      return 0
+    fi
+    log_result "WARN" "1.4.1 - Asegurar contraseña de bootloader configurada" "No se detectó password --md5/--encrypted en $cfg." "Configurar contraseña mediante el procedimiento aprobado para GRUB Legacy; grub2-setpassword no aplica a CentOS/RHEL 6." "$YELLOW"
+    return 2
+  fi
+  if grep -q "^password" "$cfg" 2>/dev/null || grep -q "set superusers" "$cfg" 2>/dev/null; then
     log_result "PASS" "1.4.1 - Asegurar contraseña de bootloader configurada" "" "" "$GREEN"
     return 0
   fi
@@ -772,12 +814,18 @@ check_grub_password() {
 # 1.4.2 - ASEGURAR PERMISOS EN CONFIGURACION DE BOOTLOADER
 # ==============================================
 check_grub_permissions() {
-  local perms=$(stat -c "%a" /boot/grub2/grub.cfg 2>/dev/null)
-  if [ "$perms" = "600" ] || [ "$perms" = "400" ]; then
-    log_result "PASS" "1.4.2 - Asegurar permisos en configuracion de bootloader" "" "" "$GREEN"
+  local cfg="/boot/grub2/grub.cfg" perms="" owner="" group=""
+  if [ "${CIS_OS_MAJOR:-0}" = "6" ]; then
+    cfg="/boot/grub/grub.conf"
+  fi
+  perms="$(stat -c "%a" "$cfg" 2>/dev/null)"
+  owner="$(stat -c "%U" "$cfg" 2>/dev/null)"
+  group="$(stat -c "%G" "$cfg" 2>/dev/null)"
+  if { [ "$perms" = "600" ] || [ "$perms" = "400" ]; } && [ "$owner" = "root" ] && [ "$group" = "root" ]; then
+    log_result "PASS" "1.4.2 - Asegurar permisos en configuracion de bootloader" "Permisos $perms y propietario root:root en $cfg." "" "$GREEN"
     return 0
   fi
-  log_result "FAIL" "1.4.2 - Asegurar permisos en configuracion de bootloader" "Permisos de grub.cfg: $perms" "Ejecutar: chmod 600 /boot/grub2/grub.cfg y chown root:root /boot/grub2/grub.cfg" "$RED"
+  log_result "FAIL" "1.4.2 - Asegurar permisos en configuracion de bootloader" "Archivo=$cfg; permisos=${perms:-no disponible}; propietario=${owner:-desconocido}:${group:-desconocido}." "Configurar permisos 600 y propietario root:root en $cfg tras confirmar el cargador utilizado." "$RED"
   return 1
 }
 
@@ -786,6 +834,10 @@ check_grub_permissions() {
 # ==============================================
 check_coredump_storage() {
   local value="" rc=0
+  if [ "${CIS_OS_MAJOR:-0}" = "6" ]; then
+    log_result "N/A" "1.5.1 - Almacenamiento core dumps" "CentOS/RHEL 6 no utiliza systemd-coredump; este control específico no aplica." "" "$BLUE"
+    return 3
+  fi
   value="$(cis_systemd_config_value systemd/coredump.conf /etc/systemd/coredump.conf Coredump Storage)"
   rc=$?
   if [ "$rc" -eq 0 ] && [ "$value" = "none" ]; then
@@ -805,6 +857,10 @@ check_coredump_storage() {
 # ==============================================
 check_coredump_backtraces() {
   local value="" rc=0
+  if [ "${CIS_OS_MAJOR:-0}" = "6" ]; then
+    log_result "N/A" "1.5.2 - Backtraces core dumps" "CentOS/RHEL 6 no utiliza systemd-coredump; este control específico no aplica." "" "$BLUE"
+    return 3
+  fi
   value="$(cis_systemd_config_value systemd/coredump.conf /etc/systemd/coredump.conf Coredump ProcessSizeMax)"
   rc=$?
   if [ "$rc" -eq 0 ] && [ "$value" = "0" ]; then
@@ -1050,8 +1106,52 @@ check_issue_net_perms() {
 # ==============================================
 # 2.1.1 - ASEGURAR SINCRONIZACION DE TIEMPO EN USO
 # ==============================================
+check_ntpd_legacy() {
+  local active_rc=0 enabled_rc=0 peers="" selected=""
+  if ! rpm -q ntp >/dev/null 2>&1; then
+    log_result "FAIL" "2.1.1 - Asegurar sincronizacion de tiempo en uso" "No está instalado chrony ni el cliente/daemon NTP legacy (paquete ntp)." "Instalar y configurar un servicio de sincronización de tiempo compatible con EL6; no instalar chrony a ciegas en esta generación." "$RED"
+    return 1
+  fi
+  cis_service_is_active ntpd
+  active_rc=$?
+  if [ "$active_rc" -eq 2 ]; then
+    log_result "WARN" "2.1.1 - Asegurar sincronizacion de tiempo en uso" "ntp está instalado, pero no se pudo verificar el estado de ntpd mediante SysV." "Revisar service ntpd status y los logs de /var/log/messages." "$YELLOW"
+    return 2
+  fi
+  if [ "$active_rc" -ne 0 ]; then
+    log_result "FAIL" "2.1.1 - Asegurar sincronizacion de tiempo en uso" "ntp está instalado, pero ntpd no está activo." "Revisar ntp.conf y el estado de ntpd antes de iniciarlo; no forzar un salto de reloj durante la auditoría." "$RED"
+    return 1
+  fi
+  if ! command -v ntpq >/dev/null 2>&1; then
+    log_result "WARN" "2.1.1 - Asegurar sincronizacion de tiempo en uso" "ntpd está activo, pero ntpq no está disponible para comprobar una fuente seleccionada." "Revisar ntpq -pn y confirmar que exista una fuente marcada con *." "$YELLOW"
+    return 2
+  fi
+  peers="$(ntpq -pn 2>/dev/null)" || peers=""
+  selected="$(printf '%s\n' "$peers" | awk '$1 ~ /^\*/ {print $1; exit}')"
+  if [ -z "$selected" ]; then
+    log_result "WARN" "2.1.1 - Asegurar sincronizacion de tiempo en uso" "ntpd está activo, pero ntpq -pn no muestra una fuente seleccionada (*); no se puede confirmar sincronización." "Revisar conectividad, servidores de /etc/ntp.conf y ntpq -pn." "$YELLOW"
+    return 2
+  fi
+  cis_service_is_enabled ntpd
+  enabled_rc=$?
+  if [ "$enabled_rc" -eq 2 ]; then
+    log_result "WARN" "2.1.1 - Asegurar sincronizacion de tiempo en uso" "ntpd está activo y tiene una fuente seleccionada ($selected), pero no se pudo verificar su habilitación al arranque." "Revisar chkconfig --list ntpd." "$YELLOW"
+    return 2
+  fi
+  if [ "$enabled_rc" -ne 0 ]; then
+    log_result "FAIL" "2.1.1 - Asegurar sincronizacion de tiempo en uso" "ntpd está activo y sincronizado con la fuente $selected, pero no está habilitado al arranque." "Habilitar el servicio para futuros reinicios: chkconfig ntpd on. No requiere reiniciar ntpd ahora." "$RED"
+    return 1
+  fi
+  log_result "PASS" "2.1.1 - Asegurar sincronizacion de tiempo en uso" "ntpd activo, habilitado al arranque y con fuente seleccionada ($selected)." "" "$GREEN"
+  return 0
+}
+
 check_chrony() {
   local tracking="" stratum="" leap="" sources=""
+  if [ "${CIS_OS_MAJOR:-0}" = "6" ]; then
+    check_ntpd_legacy
+    return $?
+  fi
   if ! rpm -q chrony &>/dev/null; then
     log_result "FAIL" "2.1.1 - Asegurar sincronizacion de tiempo en uso" "chrony no esta instalado" "Instalar chrony solo después de confirmar que no existe otro servicio NTP necesario." "$RED"
     return 1
@@ -1299,6 +1399,23 @@ check_rpcbind() {
     log_result "PASS" "2.2.17 - Asegurar rpcbind no instalado o servicios masked" "" "" "$GREEN"
     return 0
   fi
+  if [ "${CIS_OS_MAJOR:-0}" = "6" ]; then
+    local enabled_rc=0 active_rc=0
+    cis_service_is_enabled rpcbind
+    enabled_rc=$?
+    cis_service_is_active rpcbind
+    active_rc=$?
+    if [ "$enabled_rc" -eq 1 ] && [ "$active_rc" -eq 1 ]; then
+      log_result "PASS" "2.2.17 - Asegurar rpcbind no instalado o servicios masked" "rpcbind está instalado, pero el servicio SysV está detenido y deshabilitado al arranque." "" "$GREEN"
+      return 0
+    fi
+    if [ "$enabled_rc" -eq 2 ] || [ "$active_rc" -eq 2 ]; then
+      log_result "WARN" "2.2.17 - Asegurar rpcbind no instalado o servicios masked" "rpcbind está instalado y no se pudo verificar completamente su estado SysV." "Revisar chkconfig --list rpcbind y service rpcbind status." "$YELLOW"
+      return 2
+    fi
+    log_result "FAIL" "2.2.17 - Asegurar rpcbind no instalado o servicios masked" "rpcbind SysV: enabled=$enabled_rc (0=sí, 1=no); active=$active_rc (0=sí, 1=no)." "Antes de detener/deshabilitar, confirmar si NFS u otras aplicaciones requieren RPC. Si no se necesita: service rpcbind stop y chkconfig rpcbind off." "$RED"
+    return 1
+  fi
   if ! command -v systemctl >/dev/null 2>&1; then
     log_result "WARN" "2.2.17 - Asegurar rpcbind no instalado o servicios masked" "rpcbind está instalado pero systemctl no está disponible; no se pueden verificar servicio y socket." "En plataformas legacy, revisar manualmente el servicio/socket rpcbind y su configuración de inicio." "$YELLOW"
     return 2
@@ -1433,7 +1550,7 @@ check_tipc() {
 check_nftables() {
   if [ "${CIS_OS_MAJOR:-0}" = "6" ]; then
     log_result "N/A" "3.4.1.1 - Asegurar nftables instalado" "CentOS/RHEL 6 utiliza el stack legacy de iptables; nftables no está disponible como paquete soportado en esta generación." "" "$BLUE"
-    return 2
+    return 3
   fi
   if rpm -q nftables &>/dev/null; then
     log_result "PASS" "3.4.1.1 - Asegurar nftables instalado" "" "" "$GREEN"
@@ -1572,11 +1689,25 @@ check_audit_backlog() {
 # 4.1.1.4 - ASEGURAR SERVICIO AUDITD HABILITADO
 # ==============================================
 check_auditd_enabled() {
-  if systemctl is-enabled auditd &>/dev/null; then
-    log_result "PASS" "4.1.1.4 - Asegurar servicio auditd habilitado" "" "" "$GREEN"
+  local enabled_rc=0 active_rc=0 mitigation=""
+  cis_service_is_enabled auditd
+  enabled_rc=$?
+  cis_service_is_active auditd
+  active_rc=$?
+  if [ "$enabled_rc" -eq 2 ] || [ "$active_rc" -eq 2 ]; then
+    log_result "WARN" "4.1.1.4 - Asegurar servicio auditd habilitado" "No se pudo verificar de forma fiable si auditd está activo y habilitado al arranque." "Revisar el servicio mediante systemd o SysV (chkconfig/service) según corresponda." "$YELLOW"
+    return 2
+  fi
+  if [ "$enabled_rc" -eq 0 ] && [ "$active_rc" -eq 0 ]; then
+    log_result "PASS" "4.1.1.4 - Asegurar servicio auditd habilitado" "auditd está activo y habilitado al arranque." "" "$GREEN"
     return 0
   fi
-  log_result "FAIL" "4.1.1.4 - Asegurar servicio auditd habilitado" "auditd no esta habilitado" "Habilitar auditd: systemctl enable --now auditd" "$RED"
+  if [ "${CIS_OS_MAJOR:-0}" = "6" ]; then
+    mitigation="Revisar reglas y política de auditoría; habilitar al arranque con chkconfig auditd on y arrancar con service auditd start en una ventana autorizada."
+  else
+    mitigation="Habilitar/iniciar auditd con systemctl enable --now auditd tras validar la política de auditoría."
+  fi
+  log_result "FAIL" "4.1.1.4 - Asegurar servicio auditd habilitado" "auditd: enabled=$enabled_rc (0=sí, 1=no); active=$active_rc (0=sí, 1=no)." "$mitigation" "$RED"
   return 1
 }
 
@@ -1904,11 +2035,25 @@ check_audit_low_space_warning() {
   return 2
 }
 check_cron_enabled() {
-  if systemctl is-enabled crond &>/dev/null; then
-    log_result "PASS" "5.1.1 - Asegurar servicio cron habilitado" "" "" "$GREEN"
+  local enabled_rc=0 active_rc=0 mitigation=""
+  cis_service_is_enabled crond
+  enabled_rc=$?
+  cis_service_is_active crond
+  active_rc=$?
+  if [ "$enabled_rc" -eq 2 ] || [ "$active_rc" -eq 2 ]; then
+    log_result "WARN" "5.1.1 - Asegurar servicio cron habilitado" "No se pudo verificar de forma fiable si crond está activo y habilitado al arranque." "Revisar systemctl status crond o, en SysV, chkconfig --list crond y service crond status." "$YELLOW"
+    return 2
+  fi
+  if [ "$enabled_rc" -eq 0 ] && [ "$active_rc" -eq 0 ]; then
+    log_result "PASS" "5.1.1 - Asegurar servicio cron habilitado" "crond está activo y habilitado al arranque." "" "$GREEN"
     return 0
   fi
-  log_result "FAIL" "5.1.1 - Asegurar servicio cron habilitado" "crond no esta habilitado" "Habilitar crond: systemctl enable --now crond" "$RED"
+  if [ "${CIS_OS_MAJOR:-0}" = "6" ]; then
+    mitigation="Habilitar al arranque con chkconfig crond on e iniciar con service crond start, después de revisar los crontabs existentes."
+  else
+    mitigation="Habilitar/iniciar crond con systemctl enable --now crond después de revisar las tareas programadas."
+  fi
+  log_result "FAIL" "5.1.1 - Asegurar servicio cron habilitado" "crond: enabled=$enabled_rc (0=sí, 1=no); active=$active_rc (0=sí, 1=no)." "$mitigation" "$RED"
   return 1
 }
 
@@ -2713,8 +2858,10 @@ check_unique_uid0() {
 # FUNCION PARA MOSTRAR RESUMEN FINAL
 # ==============================================
 show_final_summary() {
-  local total=$TOTAL_TESTS
-  local percentage=$(((PASSED * 100 + total / 2) / total))
+  local total=$TOTAL_TESTS applicable=$((TOTAL_TESTS - NOT_APPLICABLE)) percentage=0
+  if [ "$applicable" -gt 0 ]; then
+    percentage=$(((PASSED * 100 + applicable / 2) / applicable))
+  fi
 
   # Escribir en pantalla y en log usando heredoc
   {
@@ -2725,8 +2872,9 @@ show_final_summary() {
     echo -e "  • Tests PASADOS: ${GREEN}${PASSED}${NC}"
     echo -e "  • Tests FALLADOS (CRITICOS): ${RED}${FAILED}${NC}"
     echo -e "  • Tests WARNING: ${YELLOW}${WARN}${NC}"
-    echo -e "  • Total tests: ${BLUE}${total}${NC}"
-    echo -e "\n${YELLOW}Porcentaje de cumplimiento: ${GREEN}${percentage}%${NC}"
+    echo -e "  • Tests N/A: ${BLUE}${NOT_APPLICABLE}${NC}"
+    echo -e "  • Total tests: ${BLUE}${total}${NC} (${applicable} aplicables)"
+    echo -e "\n${YELLOW}Porcentaje sobre controles aplicables (PASS / aplicables): ${GREEN}${percentage}%${NC}"
     echo -e "\n${YELLOW}RECOMENDACIONES GENERALES:${NC}"
     echo -e "  • Los tests en ${RED}ROJO${NC} requieren atencion inmediata - representan riesgos de seguridad"
     echo -e "  • Los tests en ${YELLOW}AMARILLO${NC} son mejorables - implementar segun politica"

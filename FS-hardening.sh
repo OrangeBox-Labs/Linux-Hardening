@@ -482,33 +482,50 @@ check_mount_options() {
 # ==============================================
 apply_sticky_bit() {
   echo -e "\n${BLUE}[*] Verificando sticky bit...${NC}"
-  local sticky_issues effect
-  sticky_issues="$(df --local -P 2>/dev/null | awk '{if (NR!=1) print $6}' | xargs -I '{}' find '{}' -xdev -type d \( -perm -0002 -a ! -perm -1000 \) 2>/dev/null)"
+  local sticky_issues safe_issues review_issues path effect rc=0
+  sticky_issues="$(df --local -P 2>/dev/null | awk '{if (NR!=1) print $6}' | xargs -I '{}' find '{}' -xdev -type d \\( -perm -0002 -a ! -perm -1000 \\) 2>/dev/null)"
   if [ -z "$sticky_issues" ]; then
     echo -e "${GREEN}[✓] Todos los directorios world-writable tienen sticky bit${NC}"
     return 0
   fi
-  echo -e "${YELLOW}[WARN] Directorios escribibles por todos sin sticky bit:${NC}"
-  printf '%s\n' "$sticky_issues"
-  effect="El sticky bit limita quién puede borrar o renombrar archivos de un directorio compartido (normalmente solo el propietario o root). Es una protección común, pero puede cambiar flujos de aplicaciones que borran archivos de otros usuarios."
-  echo "Qué hace/riesgo: $effect"
-  if [ "$AUTO_FIX" != true ] || [ "$CHECK_MODE" = true ]; then
-    WARNINGS=$((WARNINGS + 1))
-    return 0
+  safe_issues=""
+  review_issues=""
+  while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    case "$path" in
+      /tmp|/var/tmp) safe_issues="${safe_issues}${safe_issues:+$'\n'}$path" ;;
+      *) review_issues="${review_issues}${review_issues:+$'\n'}$path" ;;
+    esac
+  done <<< "$sticky_issues"
+
+  if [ -n "$safe_issues" ]; then
+    echo -e "${YELLOW}[WARN] Directorios temporales estándar sin sticky bit:${NC}"
+    printf '%s\n' "$safe_issues"
+    effect="El sticky bit limita quién puede borrar o renombrar archivos en /tmp y /var/tmp. Se aplica solo a estos directorios temporales estándar."
+    echo "Qué hace/riesgo: $effect"
+    if [ "$AUTO_FIX" = true ] && [ "$CHECK_MODE" != true ] && confirm_fs_change "Aplicar sticky bit a /tmp y /var/tmp" "$effect"; then
+      while IFS= read -r path; do
+        [ -n "$path" ] || continue
+        chmod a+t "$path" || rc=1
+      done <<< "$safe_issues"
+      if [ "$rc" -eq 0 ]; then
+        echo -e "${GREEN}[✓] Sticky bit aplicado únicamente a directorios temporales estándar${NC}"
+        FIXED=$((FIXED + 1))
+      else
+        echo -e "${RED}[ERROR] No se pudo aplicar sticky bit a todos los directorios temporales estándar.${NC}"
+        WARNINGS=$((WARNINGS + 1))
+      fi
+    else
+      WARNINGS=$((WARNINGS + 1))
+    fi
   fi
-  if ! confirm_fs_change "Aplicar sticky bit a los directorios listados" "$effect"; then
-    WARNINGS=$((WARNINGS + 1))
-    return 0
-  fi
-  if printf '%s\n' "$sticky_issues" | xargs -r chmod a+t; then
-    echo -e "${GREEN}[✓] Sticky bit aplicado${NC}"
-    FIXED=$((FIXED + 1))
-  else
-    echo -e "${RED}[ERROR] No se pudo aplicar sticky bit a todos los directorios.${NC}"
+
+  if [ -n "$review_issues" ]; then
+    echo -e "${YELLOW}[WARN] Directorios de aplicaciones/otros montajes requieren revisión manual; no se modifica su sticky bit:${NC}"
+    printf '%s\n' "$review_issues"
     WARNINGS=$((WARNINGS + 1))
   fi
 }
-
 # ==============================================
 # DESHABILITAR AUTOFS
 # ==============================================
@@ -629,7 +646,7 @@ show_summary() {
 
   echo -e "\n${YELLOW}VERIFICAR PARTICIONES SEPARADAS:${NC}"
   echo -e "  lsblk"
-  echo -e "  awk '{print $2, $4}' /proc/mounts"
+  echo -e "  awk '{print \$2, \$4}' /proc/mounts"
 
   echo -e "\n${YELLOW}VERIFICAR MODULOS DESHABILITADOS:${NC}"
   echo -e "  lsmod | grep -E 'cramfs|squashfs|udf|freevxfs|jffs2|hfs|hfsplus'"
