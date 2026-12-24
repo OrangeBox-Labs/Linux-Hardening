@@ -179,14 +179,14 @@ apply_mount_options_from_fstab() {
     return 1
   fi
 
-  if ! systemctl daemon-reload; then
-    echo "[ERROR] systemctl daemon-reload falló; se restaura /etc/fstab."
-    restore_failed=true
-  elif ! mount -o remount "$mount_point"; then
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl daemon-reload || { echo "[ERROR] systemctl daemon-reload falló; se restaura /etc/fstab."; restore_failed=true; }
+  fi
+  if [ "$restore_failed" = false ] && ! mount -o remount "$mount_point"; then
     echo "[ERROR] mount -o remount $mount_point falló usando las opciones de FSTAB."
     restore_failed=true
   else
-    active_opts="$(findmnt -n -o OPTIONS "$mount_point" 2>/dev/null || true)"
+    active_opts="$(awk -v mp="$mount_point" '$2==mp {print $4; exit}' /proc/mounts)
     for opt in "${approved[@]}"; do
       case ",$active_opts," in
         *",$opt,"*) ;;
@@ -205,7 +205,7 @@ apply_mount_options_from_fstab() {
       return 1
     }
     if cp -p "$rollback" "$restore_tmp" && mv -f "$restore_tmp" /etc/fstab; then
-      systemctl daemon-reload || echo "[WARN] No se pudo recargar systemd tras restaurar /etc/fstab."
+      if command -v systemctl >/dev/null 2>&1; then systemctl daemon-reload || echo "[WARN] No se pudo recargar systemd tras restaurar /etc/fstab."; fi
       mount -o remount "$mount_point" || echo "[WARN] No se pudo reestablecer el montaje anterior de $mount_point."
     else
       rm -f "$restore_tmp"
@@ -356,19 +356,19 @@ check_separated_partitions() {
   echo -e "${BLUE}============================================${NC}"
 
   local missing_separated=()
-  local root_device=$(findmnt -n -o SOURCE / 2>/dev/null | sed 's/\[.*\]//' | xargs)
+  local root_device=$(awk '$2=="/" {print $1; exit}' /proc/mounts)
   local root_device_real=$(readlink -f "$root_device" 2>/dev/null)
 
   echo -e "${BLUE}Dispositivo raiz: ${root_device}${NC}\n"
 
   for mount_point in "${MUST_BE_SEPARATED[@]}"; do
-    if ! findmnt -n "$mount_point" &>/dev/null; then
+    if ! awk -v mp="$mount_point" '$2==mp {found=1} END {exit !found}' /proc/mounts; then
       echo -e "${RED}[✗] $mount_point NO esta montado${NC}"
       missing_separated+=("$mount_point")
       continue
     fi
 
-    local mount_device=$(findmnt -n -o SOURCE "$mount_point" 2>/dev/null | sed 's/\[.*\]//' | xargs)
+    local mount_device=$(awk -v mp="$mount_point" '$2==mp {print $1; exit}' /proc/mounts)
     local mount_device_real=$(readlink -f "$mount_device" 2>/dev/null)
 
     if [ -n "$mount_device" ] && [ "$mount_device_real" != "$root_device_real" ] && [ "$mount_device" != "$root_device" ]; then
@@ -431,7 +431,7 @@ check_mount_options() {
     WARNINGS=$((WARNINGS + 1))
     return 0
   fi
-  current_opts="$(findmnt -n -o OPTIONS "$mount_point" 2>/dev/null | tr ',' '\n' | sort -u | paste -sd, -)"
+  current_opts="$(awk -v mp="$mount_point" '$2==mp {print $4; exit}' /proc/mounts | tr ',' '\n' | sort -u | paste -sd, -)"
   IFS=',' read -r -a required_array <<< "$required_opts"
   for opt in "${required_array[@]}"; do
     case ",$current_opts," in
@@ -563,7 +563,7 @@ disable_autofs() {
 # ==============================================
 configure_dev_shm() {
   echo -e "\n${BLUE}[*] Verificando /dev/shm...${NC}"
-  if ! findmnt -n /dev/shm >/dev/null 2>&1; then
+  if ! awk '$2=="/dev/shm" {found=1} END {exit !found}' /proc/mounts; then
     echo -e "${YELLOW}[WARN] /dev/shm no aparece montado; no se monta automáticamente para evitar superponer un recurso vivo.${NC}"
     WARNINGS=$((WARNINGS + 1))
     return 0
@@ -571,7 +571,7 @@ configure_dev_shm() {
 
   local current_opts="" opt="" approved_opts="" effect="" spec_opts="defaults" shm_spec=""
   local -a required=("noexec" "nosuid" "nodev") approved_array=()
-  current_opts="$(findmnt -n -o OPTIONS /dev/shm 2>/dev/null | tr ',' '\n' | sort -u | paste -sd, -)"
+  current_opts="$(awk '$2=="/dev/shm" {print $4; exit}' /proc/mounts | tr ',' '\n' | sort -u | paste -sd, -)"
   for opt in "${required[@]}"; do
     case ",$current_opts," in
       *",$opt,"*) ;;
@@ -676,7 +676,7 @@ main() {
 
   local mount_point required_opts
   for mount_point in /opt /var /tmp /boot /home /var/log /var/tmp /var/ossec /var/log/audit; do
-    if findmnt -n "$mount_point" >/dev/null 2>&1; then
+    if awk -v mp="$mount_point" '$2==mp {found=1} END {exit !found}' /proc/mounts
       required_opts="${MOUNT_REQUIREMENTS[$mount_point]}"
       [ -z "$required_opts" ] || check_mount_options "$mount_point" "$required_opts"
     fi
