@@ -4,7 +4,21 @@ set -euo pipefail
 
 ROOT_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 TMP_DIR="$(mktemp -d "$ROOT_DIR/.orangebox-prompt-test.XXXXXX")"
-trap 'rm -rf "$TMP_DIR"' EXIT
+cleanup_tmp_dir() {
+  local attempt
+  # The interactive PTY child may finish flushing history as the parent exits.
+  # Retry cleanup briefly instead of failing the compatibility job on an
+  # otherwise harmless directory-not-empty race.
+  for attempt in 1 2 3 4 5; do
+    [ -e "$TMP_DIR" ] || return 0
+    rm -rf -- "$TMP_DIR" 2>/dev/null || true
+    [ ! -e "$TMP_DIR" ] && return 0
+    sleep 0.1
+  done
+  printf '[FAIL] no se pudo limpiar el directorio temporal de la prueba: %s\\n' "$TMP_DIR" >&2
+  return 1
+}
+trap cleanup_tmp_dir EXIT
 MOCK_BIN="$TMP_DIR/bin"
 MOCK_HOME="$TMP_DIR/home"
 mkdir -p "$MOCK_BIN" "$MOCK_HOME"
