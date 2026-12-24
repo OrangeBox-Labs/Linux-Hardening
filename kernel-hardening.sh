@@ -147,6 +147,7 @@ check_sysctl_param() {
 
 check_kptr_restrict_policy() {
   local SYSCTL_FILE="/etc/sysctl.d/zzzzzzzz-orangebox-sysctl-overrides.conf"
+  [ "${ORANGEBOX_OS_VERSION:-}" = "6" ] && SYSCTL_FILE="/etc/sysctl.conf"
   if sysctl_safe_apply_kptr_restrict_policy "$SYSCTL_FILE" "/var/backups/orangebox-kernel-hardening" "$AUTO_FIX"; then
     [ "$SYSCTL_SAFE_CHANGED" = true ] && FIXED=$((FIXED + 1))
   else
@@ -208,7 +209,7 @@ check_limits_param() {
 check_systemd_coredump() {
   local override="/etc/systemd/coredump.conf.d/zzzzzzzz-orangebox-hardening.conf"
   local effective="" target_dir="/etc/systemd/coredump.conf.d" tmp=""
-  if ! command -v systemd-coredump >/dev/null 2>&1 && [ ! -f /etc/systemd/coredump.conf ] && [ ! -d /etc/systemd/coredump.conf.d ]; then
+  if [ "${ORANGEBOX_OS_VERSION:-}" = "6" ] || { ! command -v systemd-coredump >/dev/null 2>&1 && [ ! -f /etc/systemd/coredump.conf ] && [ ! -d /etc/systemd/coredump.conf.d ]; }; then
     echo "[N/A] systemd-coredump no está disponible; no aplica en este sistema."
     return 0
   fi
