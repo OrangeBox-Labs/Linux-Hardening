@@ -380,8 +380,8 @@ check_separated_partitions() {
   done
 
   for mount_point in "${ADDITIONAL_MOUNTS[@]}"; do
-    if findmnt -n "$mount_point" &>/dev/null; then
-      local mount_device=$(findmnt -n -o SOURCE "$mount_point" 2>/dev/null | sed 's/\[.*\]//' | xargs)
+    if awk -v mp="$mount_point" '$2==mp {found=1} END {exit !found}' /proc/mounts; then
+      local mount_device=$(awk -v mp="$mount_point" '$2==mp {print $1; exit}' /proc/mounts)
       local mount_device_real=$(readlink -f "$mount_device" 2>/dev/null)
 
       if [ -n "$mount_device" ] && [ "$mount_device_real" != "$root_device_real" ] && [ "$mount_device" != "$root_device" ]; then
@@ -426,7 +426,7 @@ check_mount_options() {
   local -a required_array=() approved_array=()
   echo -e "\n${BLUE}[*] Verificando opciones de montaje de $mount_point...${NC}"
 
-  if ! findmnt -n "$mount_point" >/dev/null 2>&1; then
+  if ! awk -v mp="$mount_point" '$2==mp {found=1} END {exit !found}' /proc/mounts; then
     echo -e "${YELLOW}[WARN] $mount_point no está montado; no se modifica.${NC}"
     WARNINGS=$((WARNINGS + 1))
     return 0
@@ -627,7 +627,7 @@ show_summary() {
 
   echo -e "\n${YELLOW}VERIFICAR PARTICIONES SEPARADAS:${NC}"
   echo -e "  lsblk"
-  echo -e "  findmnt /opt /var /tmp /boot /home /var/log"
+  echo -e "  awk '{print $2, $4}' /proc/mounts"
 
   echo -e "\n${YELLOW}VERIFICAR MODULOS DESHABILITADOS:${NC}"
   echo -e "  lsmod | grep -E 'cramfs|squashfs|udf|freevxfs|jffs2|hfs|hfsplus'"
