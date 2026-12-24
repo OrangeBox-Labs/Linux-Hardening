@@ -151,7 +151,7 @@ append_sudoers_line_safely() {
   cat "$SUDOERS_FILE" > "$tmp" && printf '\n%s\n' "$line" >> "$tmp" || { rm -f "$previous" "$tmp"; return 1; }
   mode="$(stat -c '%a' "$SUDOERS_FILE" 2>/dev/null || echo 440)"
   chmod "$mode" "$tmp" && chown root:root "$tmp" || { rm -f "$previous" "$tmp"; return 1; }
-  if ! visudo -c -f "$tmp" >/dev/null 2>&1 && ! visudo -c "$tmp" >/dev/null 2>&1; then
+  if ! visudo -c -f "$tmp" >/dev/null 2>&1; then
     rm -f "$previous" "$tmp"
     echo -e "${RED}[!] La propuesta no valida con visudo; sudoers no fue modificado.${NC}"
     return 1
