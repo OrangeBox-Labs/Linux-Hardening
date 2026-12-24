@@ -2300,6 +2300,18 @@ run_companion_module() {
     return 0
   fi
 
+  # GRUB legacy (EL6) is deliberately audit-only: mutating its password/kernel
+  # entries automatically is not supported. Run the legacy read-only audit
+  # instead of passing --fix and reporting a failed companion module.
+  if [ "$apply_fix" = true ] && [ "$name" = "grub-full" ] &&
+     [[ "${OS_VERSION:-0}" =~ ^[0-9]+$ ]] && [ "$OS_VERSION" -lt 7 ]; then
+    echo "[INFO] grub-full en EL6 queda en auditoría GRUB legacy: no se aplica --fix automáticamente."
+    if run_companion_script "$SCRIPT_DIR/$script" ""; then child_rc=0; else child_rc=$?; fi
+    COMPANION_MODULES_RUN=$((COMPANION_MODULES_RUN + 1))
+    [ "$child_rc" -eq 0 ] || COMPANION_MODULES_FAILED=$((COMPANION_MODULES_FAILED + 1))
+    return 0
+  fi
+
   if [ "$interactive" = true ]; then
     warn "$name contiene un selector de paquetes/servicios interactivo y se omite para no realizar una selección no revisada."
     COMPANION_MODULES_RUN=$((COMPANION_MODULES_RUN + 1))
