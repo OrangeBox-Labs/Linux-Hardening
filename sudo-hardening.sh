@@ -140,7 +140,7 @@ sudo_backup_once() {
 }
 
 append_sudoers_line_safely() {
-  local pattern="$1" line="$2" tmp="" previous="" mode=""
+  local pattern="$1" line="$2" tmp="" previous="" mode="" validation_output=""
   [ -L "$SUDOERS_FILE" ] && { echo -e "${RED}[!] $SUDOERS_FILE es un enlace simbólico; no se modifica.${NC}"; return 1; }
   [ -f "$SUDOERS_FILE" ] || { echo -e "${RED}[!] $SUDOERS_FILE no es un archivo regular; no se modifica.${NC}"; return 1; }
   sudoers_config_contains "$pattern" && return 0
@@ -151,19 +151,21 @@ append_sudoers_line_safely() {
   cat "$SUDOERS_FILE" > "$tmp" && printf '\n%s\n' "$line" >> "$tmp" || { rm -f "$previous" "$tmp"; return 1; }
   mode="$(stat -c '%a' "$SUDOERS_FILE" 2>/dev/null || echo 440)"
   chmod "$mode" "$tmp" && chown root:root "$tmp" || { rm -f "$previous" "$tmp"; return 1; }
-  if ! visudo -c -f "$tmp" >/dev/null 2>&1; then
+  if ! validation_output="$(visudo -c -f "$tmp" 2>&1)"; then
     rm -f "$previous" "$tmp"
     echo -e "${RED}[!] La propuesta no valida con visudo; sudoers no fue modificado.${NC}"
+    [ -z "$validation_output" ] || printf '"'"'  visudo: %s\n'"'"' "$validation_output"
     return 1
   fi
   if ! mv "$tmp" "$SUDOERS_FILE"; then rm -f "$previous" "$tmp"; return 1; fi
-  if visudo -c >/dev/null 2>&1; then
+  if validation_output="$(visudo -c 2>&1)"; then
     rm -f "$previous"
     return 0
   fi
   cp -p "$previous" "$SUDOERS_FILE"
   rm -f "$previous"
   echo -e "${RED}[!] La configuración instalada no pasó visudo -c; se restauró el estado anterior.${NC}"
+  [ -z "$validation_output" ] || printf '"'"'  visudo: %s\n'"'"' "$validation_output"
   return 1
 }
 
@@ -222,11 +224,13 @@ check_sudoers_config() {
 # FUNCION PARA VALIDAR SINTAXIS DE SUDOERS
 # ==============================================
 validate_sudoers() {
-  if visudo -c &>/dev/null; then
+  local validation_output=""
+  if validation_output="$(visudo -c 2>&1)"; then
     echo -e "${GREEN}[✓] Sintaxis de sudoers correcta${NC}"
     return 0
   else
     echo -e "${RED}[!] Error en sintaxis de sudoers${NC}"
+    [ -z "$validation_output" ] || printf '  visudo: %s\n' "$validation_output"
     if [ "$AUTO_FIX" = true ] && [ -f "$BACKUP_DIR/sudoers" ]; then
       cp "$BACKUP_DIR/sudoers" "$SUDOERS_FILE"
       echo -e "${YELLOW}[!] Restaurado backup por error de sintaxis${NC}"
@@ -442,6 +446,16 @@ main() {
 
   # Ejecutar verificaciones/correcciones
   check_sudo_installed
+  if [ "$AUTO_FIX" = true ]; then
+    local sudoers_preflight_output=""
+    if ! sudoers_preflight_output="$(visudo -c 2>&1)"; then
+      echo -e "${RED}[WARN] La configuración sudoers existente no pasa la validación; se evita modificarla.${NC}"
+      [ -z "$sudoers_preflight_output" ] || printf '  visudo: %s\n' "$sudoers_preflight_output"
+      WARNINGS=$((WARNINGS + 1))
+      show_summary
+      return 0
+    fi
+  fi
   check_sudo_pty
   check_sudo_logfile
   check_additional_configs

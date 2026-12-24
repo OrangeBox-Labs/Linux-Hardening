@@ -30,6 +30,8 @@ AUTO_FIX=false
 
 SYSCTL_FILE="/etc/sysctl.d/zzzzzzzz-orangebox-sysctl-overrides.conf"
 SYSCTL_LEGACY_FILE="/etc/sysctl.d/99-network-hardening.conf"
+# EL6 does not load sysctl.d; use the legacy persistent file.
+[ "${ORANGEBOX_OS_VERSION:-}" = "6" ] && SYSCTL_FILE="/etc/sysctl.conf"
 BACKUP_DIR="/root/network-backup-$(date +%Y%m%d-%H%M%S)"
 
 # ==============================================

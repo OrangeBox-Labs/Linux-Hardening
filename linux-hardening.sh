@@ -27,6 +27,7 @@ SCRIPT_VERSION=1.4.26
 AUTO_FIX=false
 AUDIT_MODE=false
 MODULE=all
+ORANGEBOX_OS_VERSION=""
 RUN_ID="$(date +%Y%m%d-%H%M%S)-${BASHPID}"
 BACKUP_DIR=/var/backups/orangebox-linux-hardening/$RUN_ID
 FIXED=0
@@ -92,6 +93,7 @@ detect_os(){
 
   case "$OS_ID" in rhel|centos|rocky|almalinux|ol|oracle) ;; *) [[ "$ID_LIKE" == *rhel* ]] || die "Distribución no soportada: $OS_ID";; esac
   case "$OS_VERSION" in 6|7|8|9|10) ;; *) die "Versión no soportada: $OS_VERSION";; esac
+  ORANGEBOX_OS_VERSION="$OS_VERSION"; export ORANGEBOX_OS_VERSION
   if [ "${PENDING_ONLY_AUDIT:-false}" = true ]; then
     echo -e "$BLUE[INFO]$NC Detectado: $OS_ID $OS_VERSION"
   else
@@ -1280,7 +1282,7 @@ rsyslog_state_status() {
 selinux_module(){ echo -e "\n$BLUE### SELINUX ###$NC"; command -v getenforce >/dev/null 2>&1||{ warn "SELinux no disponible"; return; }; local mode; mode=$(getenforce); [ "$mode" = Enforcing ]&&ok "SELinux Enforcing"||warn "SELinux=$mode; NO se modifica por política OrangeBox"; }
 cron_module(){ echo -e "\n$BLUE### CRON / AT ###$NC"; [ -e /etc/cron.allow ]&&ok "cron.allow existe"||warn "cron.allow no existe; se deja intacto para no romper cPanel"; [ -e /etc/at.allow ]&&ok "at.allow existe"||warn "at.allow no existe; se deja intacto"; }
 usb_module(){ echo -e "\n$BLUE### USB ###$NC"; lsmod 2>/dev/null|grep -q '^usb_storage'&&warn "usb_storage cargado"||ok "usb_storage no cargado"; info "USB no se bloquea automáticamente; requiere decisión explícita de política"; }
-services_module(){ echo -e "\n$BLUE### LEGACY SERVICES ###$NC"; for s in telnet.socket xinetd tftp.socket rsh.socket rlogin.socket rexec.socket; do systemctl list-unit-files "$s" 2>/dev/null|grep -q "$s"&&warn "Servicio legacy presente: $s"; done; for p in telnet-server xinetd rsh-server tftp-server; do rpm -q "$p" >/dev/null 2>&1&&warn "Paquete legacy instalado: $p"; done; info "No se eliminan servicios automáticamente; revisar los servicios legacy detectados si los hubiera"; }
+services_module(){ echo -e "\n$BLUE### LEGACY SERVICES ###$NC"; local s p; if command -v systemctl >/dev/null 2>&1; then for s in telnet.socket xinetd tftp.socket rsh.socket rlogin.socket rexec.socket; do systemctl list-unit-files "$s" 2>/dev/null|grep -q "$s"&&warn "Servicio legacy presente: $s"; done; else for s in xinetd telnet tftp rsh rlogin rexec; do service "$s" status >/dev/null 2>&1 && warn "Servicio legacy activo: $s"; done; fi; for p in telnet-server xinetd rsh-server tftp-server; do rpm -q "$p" >/dev/null 2>&1&&warn "Paquete legacy instalado: $p"; done; info "No se eliminan servicios automáticamente; revisar los servicios legacy detectados si los hubiera"; }
 configure_ssh_banner() {
   local main=/etc/ssh/sshd_config current tmp backup reload_ok=0
   section "SSH LOGIN BANNER"
@@ -2293,6 +2295,18 @@ run_companion_module() {
   if [ "$apply_fix" = true ] && [ "$name" = "auditd-full" ] &&
      [[ "${OS_VERSION:-0}" =~ ^[0-9]+$ ]] && [ "$OS_VERSION" -lt 7 ]; then
     echo "[INFO] auditd-full en EL6 queda en auditoría legacy: --fix no está soportado por este módulo; no se solicita aprobación ni se intenta aplicar."
+    COMPANION_MODULES_RUN=$((COMPANION_MODULES_RUN + 1))
+    [ "$child_rc" -eq 0 ] || COMPANION_MODULES_FAILED=$((COMPANION_MODULES_FAILED + 1))
+    return 0
+  fi
+
+  # GRUB legacy (EL6) is deliberately audit-only: mutating its password/kernel
+  # entries automatically is not supported. Run the legacy read-only audit
+  # instead of passing --fix and reporting a failed companion module.
+  if [ "$apply_fix" = true ] && [ "$name" = "grub-full" ] &&
+     [[ "${OS_VERSION:-0}" =~ ^[0-9]+$ ]] && [ "$OS_VERSION" -lt 7 ]; then
+    echo "[INFO] grub-full en EL6 queda en auditoría GRUB legacy: no se aplica --fix automáticamente."
+    if run_companion_script "$SCRIPT_DIR/$script" ""; then child_rc=0; else child_rc=$?; fi
     COMPANION_MODULES_RUN=$((COMPANION_MODULES_RUN + 1))
     [ "$child_rc" -eq 0 ] || COMPANION_MODULES_FAILED=$((COMPANION_MODULES_FAILED + 1))
     return 0

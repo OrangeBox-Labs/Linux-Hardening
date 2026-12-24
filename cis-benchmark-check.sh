@@ -18,6 +18,16 @@ NC='\033[0m'
 
 REPORT_FILE="${ORANGEBOX_CIS_REPORT_FILE:-reporte_orangebox_cis_benchmark.log}"
 TOTAL_TESTS=0
+# Print mitigations with the package manager available on the current host.
+if command -v dnf >/dev/null 2>&1; then
+  PKG_MANAGER=dnf
+elif command -v yum >/dev/null 2>&1; then
+  PKG_MANAGER=yum
+else
+  PKG_MANAGER="yum/dnf no disponible"
+fi
+CIS_OS_ID=""
+CIS_OS_MAJOR=""
 PASSED=0
 FAILED=0
 WARN=0
@@ -39,6 +49,8 @@ detect_cis_profile() {
     version="$(printf '%s\n' "$pretty" | sed -nE 's/.*release[[:space:]]+([0-9]+(\.[0-9]+)*).*/\1/p')"
   fi
   major="${version%%.*}"
+  CIS_OS_ID="$os_id"
+  CIS_OS_MAJOR="$major"
 
   case "$os_id:$major" in
     rhel:8) CIS_PROFILE="CIS Red Hat Enterprise Linux 8 Benchmark"; CIS_PROFILE_VERSION="4.0.0" ;;
@@ -693,7 +705,7 @@ check_aide() {
     log_result "PASS" "1.3.1 - Asegurar AIDE instalado" "" "" "$GREEN"
     return 0
   fi
-  log_result "WARN" "1.3.1 - Asegurar AIDE instalado" "AIDE no esta instalado" "Instalar AIDE: dnf install aide -y. Inicializar base de datos: aide --init y mover aide.db.new.gz a aide.db.gz" "$YELLOW"
+  log_result "WARN" "1.3.1 - Asegurar AIDE instalado" "AIDE no esta instalado" "Instalar AIDE: ${PKG_MANAGER} install aide -y. Inicializar base de datos: aide --init y mover aide.db.new.gz a aide.db.gz" "$YELLOW"
   return 2
 }
 
@@ -815,7 +827,7 @@ check_selinux_installed() {
     log_result "PASS" "1.6.1.1 - Asegurar SELinux instalado" "" "" "$GREEN"
     return 0
   fi
-  log_result "FAIL" "1.6.1.1 - Asegurar SELinux instalado" "libselinux no esta instalado" "Instalar SELinux: dnf install libselinux selinux-policy-targeted -y" "$RED"
+  log_result "FAIL" "1.6.1.1 - Asegurar SELinux instalado" "libselinux no esta instalado" "Instalar SELinux: ${PKG_MANAGER} install libselinux selinux-policy-targeted -y" "$RED"
   return 1
 }
 
@@ -926,7 +938,7 @@ check_setroubleshoot() {
     log_result "PASS" "1.6.1.7 - Asegurar SETroubleshoot no instalado" "" "" "$GREEN"
     return 0
   fi
-  log_result "FAIL" "1.6.1.7 - Asegurar SETroubleshoot no instalado" "setroubleshoot esta instalado" "Desinstalar: dnf remove setroubleshoot -y" "$RED"
+  log_result "FAIL" "1.6.1.7 - Asegurar SETroubleshoot no instalado" "setroubleshoot esta instalado" "Desinstalar: ${PKG_MANAGER} remove setroubleshoot -y" "$RED"
   return 1
 }
 
@@ -938,7 +950,7 @@ check_mcstrans() {
     log_result "PASS" "1.6.1.8 - Asegurar mcstrans no instalado" "" "" "$GREEN"
     return 0
   fi
-  log_result "FAIL" "1.6.1.8 - Asegurar mcstrans no instalado" "mcstrans esta instalado" "Desinstalar: dnf remove mcstrans -y" "$RED"
+  log_result "FAIL" "1.6.1.8 - Asegurar mcstrans no instalado" "mcstrans esta instalado" "Desinstalar: ${PKG_MANAGER} remove mcstrans -y" "$RED"
   return 1
 }
 
@@ -1076,7 +1088,7 @@ check_xwindow() {
     log_result "PASS" "2.2.1 - Asegurar X Window System no instalado" "" "" "$GREEN"
     return 0
   fi
-  log_result "FAIL" "2.2.1 - Asegurar X Window System no instalado" "Paquetes X Window estan instalados" "Desinstalar: dnf remove xorg-x11-server-common -y" "$RED"
+  log_result "FAIL" "2.2.1 - Asegurar X Window System no instalado" "Paquetes X Window estan instalados" "Desinstalar: ${PKG_MANAGER} remove xorg-x11-server-common -y" "$RED"
   return 1
 }
 
@@ -1088,7 +1100,7 @@ check_avahi() {
     log_result "PASS" "2.2.2 - Asegurar Avahi Server no instalado" "" "" "$GREEN"
     return 0
   fi
-  log_result "FAIL" "2.2.2 - Asegurar Avahi Server no instalado" "avahi esta instalado" "Desinstalar: dnf remove avahi -y" "$RED"
+  log_result "FAIL" "2.2.2 - Asegurar Avahi Server no instalado" "avahi esta instalado" "Desinstalar: ${PKG_MANAGER} remove avahi -y" "$RED"
   return 1
 }
 
@@ -1100,7 +1112,7 @@ check_cups() {
     log_result "PASS" "2.2.3 - Asegurar CUPS no instalado" "" "" "$GREEN"
     return 0
   fi
-  log_result "FAIL" "2.2.3 - Asegurar CUPS no instalado" "cups esta instalado" "Desinstalar: dnf remove cups -y" "$RED"
+  log_result "FAIL" "2.2.3 - Asegurar CUPS no instalado" "cups esta instalado" "Desinstalar: ${PKG_MANAGER} remove cups -y" "$RED"
   return 1
 }
 
@@ -1112,7 +1124,7 @@ check_dhcp() {
     log_result "PASS" "2.2.4 - Asegurar DHCP Server no instalado" "" "" "$GREEN"
     return 0
   fi
-  log_result "FAIL" "2.2.4 - Asegurar DHCP Server no instalado" "dhcp-server esta instalado" "Desinstalar: dnf remove dhcp-server -y" "$RED"
+  log_result "FAIL" "2.2.4 - Asegurar DHCP Server no instalado" "dhcp-server esta instalado" "Desinstalar: ${PKG_MANAGER} remove dhcp-server -y" "$RED"
   return 1
 }
 
@@ -1124,7 +1136,7 @@ check_dns() {
     log_result "PASS" "2.2.5 - Asegurar DNS Server no instalado" "" "" "$GREEN"
     return 0
   fi
-  log_result "FAIL" "2.2.5 - Asegurar DNS Server no instalado" "bind esta instalado" "Desinstalar: dnf remove bind -y" "$RED"
+  log_result "FAIL" "2.2.5 - Asegurar DNS Server no instalado" "bind esta instalado" "Desinstalar: ${PKG_MANAGER} remove bind -y" "$RED"
   return 1
 }
 
@@ -1136,7 +1148,7 @@ check_vsftpd() {
     log_result "PASS" "2.2.6 - Asegurar VSFTP Server no instalado" "" "" "$GREEN"
     return 0
   fi
-  log_result "FAIL" "2.2.6 - Asegurar VSFTP Server no instalado" "vsftpd esta instalado" "Desinstalar: dnf remove vsftpd -y" "$RED"
+  log_result "FAIL" "2.2.6 - Asegurar VSFTP Server no instalado" "vsftpd esta instalado" "Desinstalar: ${PKG_MANAGER} remove vsftpd -y" "$RED"
   return 1
 }
 
@@ -1148,7 +1160,7 @@ check_tftp_server() {
     log_result "PASS" "2.2.7 - Asegurar TFTP Server no instalado" "" "" "$GREEN"
     return 0
   fi
-  log_result "FAIL" "2.2.7 - Asegurar TFTP Server no instalado" "tftp-server esta instalado" "Desinstalar: dnf remove tftp-server -y" "$RED"
+  log_result "FAIL" "2.2.7 - Asegurar TFTP Server no instalado" "tftp-server esta instalado" "Desinstalar: ${PKG_MANAGER} remove tftp-server -y" "$RED"
   return 1
 }
 
@@ -1160,7 +1172,7 @@ check_webserver() {
     log_result "PASS" "2.2.8 - Asegurar web server no instalado" "" "" "$GREEN"
     return 0
   fi
-  log_result "FAIL" "2.2.8 - Asegurar web server no instalado" "httpd o nginx estan instalados" "Desinstalar: dnf remove httpd nginx -y" "$RED"
+  log_result "FAIL" "2.2.8 - Asegurar web server no instalado" "httpd o nginx estan instalados" "Desinstalar: ${PKG_MANAGER} remove httpd nginx -y" "$RED"
   return 1
 }
 
@@ -1172,7 +1184,7 @@ check_imap_pop3() {
     log_result "PASS" "2.2.9 - Asegurar servidor IMAP y POP3 no instalado" "" "" "$GREEN"
     return 0
   fi
-  log_result "FAIL" "2.2.9 - Asegurar servidor IMAP y POP3 no instalado" "dovecot o cyrus-imapd estan instalados" "Desinstalar: dnf remove dovecot cyrus-imapd -y" "$RED"
+  log_result "FAIL" "2.2.9 - Asegurar servidor IMAP y POP3 no instalado" "dovecot o cyrus-imapd estan instalados" "Desinstalar: ${PKG_MANAGER} remove dovecot cyrus-imapd -y" "$RED"
   return 1
 }
 
@@ -1184,7 +1196,7 @@ check_samba() {
     log_result "PASS" "2.2.10 - Asegurar Samba no instalado" "" "" "$GREEN"
     return 0
   fi
-  log_result "FAIL" "2.2.10 - Asegurar Samba no instalado" "samba esta instalado" "Desinstalar: dnf remove samba -y" "$RED"
+  log_result "FAIL" "2.2.10 - Asegurar Samba no instalado" "samba esta instalado" "Desinstalar: ${PKG_MANAGER} remove samba -y" "$RED"
   return 1
 }
 
@@ -1196,7 +1208,7 @@ check_squid() {
     log_result "PASS" "2.2.11 - Asegurar HTTP Proxy Server no instalado" "" "" "$GREEN"
     return 0
   fi
-  log_result "FAIL" "2.2.11 - Asegurar HTTP Proxy Server no instalado" "squid esta instalado" "Desinstalar: dnf remove squid -y" "$RED"
+  log_result "FAIL" "2.2.11 - Asegurar HTTP Proxy Server no instalado" "squid esta instalado" "Desinstalar: ${PKG_MANAGER} remove squid -y" "$RED"
   return 1
 }
 
@@ -1208,7 +1220,7 @@ check_snmp() {
     log_result "PASS" "2.2.12 - Asegurar net-snmp no instalado" "" "" "$GREEN"
     return 0
   fi
-  log_result "FAIL" "2.2.12 - Asegurar net-snmp no instalado" "net-snmp esta instalado" "Desinstalar: dnf remove net-snmp -y" "$RED"
+  log_result "FAIL" "2.2.12 - Asegurar net-snmp no instalado" "net-snmp esta instalado" "Desinstalar: ${PKG_MANAGER} remove net-snmp -y" "$RED"
   return 1
 }
 
@@ -1220,7 +1232,7 @@ check_telnet_server() {
     log_result "PASS" "2.2.13 - Asegurar telnet-server no instalado" "" "" "$GREEN"
     return 0
   fi
-  log_result "FAIL" "2.2.13 - Asegurar telnet-server no instalado" "telnet-server esta instalado" "Desinstalar: dnf remove telnet-server -y" "$RED"
+  log_result "FAIL" "2.2.13 - Asegurar telnet-server no instalado" "telnet-server esta instalado" "Desinstalar: ${PKG_MANAGER} remove telnet-server -y" "$RED"
   return 1
 }
 
@@ -1232,7 +1244,7 @@ check_dnsmasq() {
     log_result "PASS" "2.2.14 - Asegurar dnsmasq no instalado" "" "" "$GREEN"
     return 0
   fi
-  log_result "FAIL" "2.2.14 - Asegurar dnsmasq no instalado" "dnsmasq esta instalado" "Desinstalar: dnf remove dnsmasq -y" "$RED"
+  log_result "FAIL" "2.2.14 - Asegurar dnsmasq no instalado" "dnsmasq esta instalado" "Desinstalar: ${PKG_MANAGER} remove dnsmasq -y" "$RED"
   return 1
 }
 
@@ -1310,7 +1322,7 @@ check_telnet_client() {
     log_result "PASS" "2.3.1 - Asegurar cliente telnet no instalado" "" "" "$GREEN"
     return 0
   fi
-  log_result "FAIL" "2.3.1 - Asegurar cliente telnet no instalado" "telnet esta instalado" "Desinstalar: dnf remove telnet -y" "$RED"
+  log_result "FAIL" "2.3.1 - Asegurar cliente telnet no instalado" "telnet esta instalado" "Desinstalar: ${PKG_MANAGER} remove telnet -y" "$RED"
   return 1
 }
 
@@ -1322,7 +1334,7 @@ check_ldap_client() {
     log_result "PASS" "2.3.2 - Asegurar cliente LDAP no instalado" "" "" "$GREEN"
     return 0
   fi
-  log_result "FAIL" "2.3.2 - Asegurar cliente LDAP no instalado" "openldap-clients esta instalado" "Desinstalar: dnf remove openldap-clients -y" "$RED"
+  log_result "FAIL" "2.3.2 - Asegurar cliente LDAP no instalado" "openldap-clients esta instalado" "Desinstalar: ${PKG_MANAGER} remove openldap-clients -y" "$RED"
   return 1
 }
 
@@ -1334,7 +1346,7 @@ check_tftp_client() {
     log_result "PASS" "2.3.3 - Asegurar cliente TFTP no instalado" "" "" "$GREEN"
     return 0
   fi
-  log_result "FAIL" "2.3.3 - Asegurar cliente TFTP no instalado" "tftp esta instalado" "Desinstalar: dnf remove tftp -y" "$RED"
+  log_result "FAIL" "2.3.3 - Asegurar cliente TFTP no instalado" "tftp esta instalado" "Desinstalar: ${PKG_MANAGER} remove tftp -y" "$RED"
   return 1
 }
 
@@ -1346,7 +1358,7 @@ check_ftp_client() {
     log_result "PASS" "2.3.4 - Asegurar cliente FTP no instalado" "" "" "$GREEN"
     return 0
   fi
-  log_result "FAIL" "2.3.4 - Asegurar cliente FTP no instalado" "ftp esta instalado" "Desinstalar: dnf remove ftp -y" "$RED"
+  log_result "FAIL" "2.3.4 - Asegurar cliente FTP no instalado" "ftp esta instalado" "Desinstalar: ${PKG_MANAGER} remove ftp -y" "$RED"
   return 1
 }
 
@@ -1419,11 +1431,15 @@ check_tipc() {
 # 3.4.1.1 - ASEGURAR NFTABLES INSTALADO
 # ==============================================
 check_nftables() {
+  if [ "${CIS_OS_MAJOR:-0}" = "6" ]; then
+    log_result "N/A" "3.4.1.1 - Asegurar nftables instalado" "CentOS/RHEL 6 utiliza el stack legacy de iptables; nftables no está disponible como paquete soportado en esta generación." "" "$BLUE"
+    return 2
+  fi
   if rpm -q nftables &>/dev/null; then
     log_result "PASS" "3.4.1.1 - Asegurar nftables instalado" "" "" "$GREEN"
     return 0
   fi
-  log_result "FAIL" "3.4.1.1 - Asegurar nftables instalado" "nftables no esta instalado" "Instalar nftables: dnf install nftables -y" "$RED"
+  log_result "FAIL" "3.4.1.1 - Asegurar nftables instalado" "nftables no esta instalado" "Instalar nftables: ${PKG_MANAGER} install nftables -y" "$RED"
   return 1
 }
 
@@ -1435,7 +1451,7 @@ check_auditd_installed() {
     log_result "PASS" "4.1.1.1 - Asegurar auditd instalado" "" "" "$GREEN"
     return 0
   fi
-  log_result "FAIL" "4.1.1.1 - Asegurar auditd instalado" "audit no esta instalado" "Instalar audit: dnf install audit -y" "$RED"
+  log_result "FAIL" "4.1.1.1 - Asegurar auditd instalado" "audit no esta instalado" "Instalar audit: ${PKG_MANAGER} install audit -y" "$RED"
   return 1
 }
 
@@ -2257,7 +2273,7 @@ check_sudo_installed() {
     log_result "PASS" "5.3.1 - Asegurar sudo instalado" "" "" "$GREEN"
     return 0
   fi
-  log_result "FAIL" "5.3.1 - Asegurar sudo instalado" "sudo no esta instalado" "Instalar sudo: dnf install sudo -y" "$RED"
+  log_result "FAIL" "5.3.1 - Asegurar sudo instalado" "sudo no esta instalado" "Instalar sudo: ${PKG_MANAGER} install sudo -y" "$RED"
   return 1
 }
 
