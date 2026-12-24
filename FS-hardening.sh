@@ -182,21 +182,23 @@ apply_mount_options_from_fstab() {
   if command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload || { echo "[ERROR] systemctl daemon-reload falló; se restaura /etc/fstab."; restore_failed=true; }
   fi
-  if [ "$restore_failed" = false ] && ! mount -o remount "$mount_point"; then
-    echo "[ERROR] mount -o remount $mount_point falló usando las opciones de FSTAB."
-    restore_failed=true
-  else
-    active_opts="$(awk -v mp="$mount_point" '$2==mp {print $4; exit}' /proc/mounts)
-    for opt in "${approved[@]}"; do
-      case ",$active_opts," in
-        *",$opt,"*) ;;
-        *)
-          echo "[ERROR] $mount_point no refleja la opción aprobada '$opt' tras el remount."
-          restore_failed=true
-          break
-          ;;
-      esac
-    done
+  if [ "$restore_failed" = false ]; then
+    if ! mount -o remount "$mount_point"; then
+      echo "[ERROR] mount -o remount $mount_point falló usando las opciones de FSTAB."
+      restore_failed=true
+    else
+      active_opts="$(awk -v mp="$mount_point" '$2==mp {print $4; exit}' /proc/mounts)"
+      for opt in "${approved[@]}"; do
+        case ",$active_opts," in
+          *",$opt,"*) ;;
+          *)
+            echo "[ERROR] $mount_point no refleja la opción aprobada '$opt' tras el remount."
+            restore_failed=true
+            break
+            ;;
+        esac
+      done
+    fi
   fi
 
   if [ "$restore_failed" = true ]; then
