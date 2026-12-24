@@ -474,8 +474,14 @@ main() {
     # Aplicar cambios
     apply_cron_enabled
     apply_cron_permissions
-    apply_user_restriction "/etc/cron.allow" "/etc/cron.deny" "cron"
-    apply_user_restriction "/etc/at.allow" "/etc/at.deny" "at"
+    # EL6 systems may rely on non-root user crontabs (hosting/apps). Keep existing
+    # allow/deny policy by default; audit rather than imposing root-only access.
+    if [ "${ORANGEBOX_OS_VERSION:-}" = "6" ] && [ "${ORANGEBOX_CRON_LEGACY_POLICY:-audit}" = "audit" ]; then
+      echo "[INFO] EL6: se conserva cron.allow/cron.deny y at.allow/at.deny; solo auditoría para evitar bloquear tareas existentes."
+    else
+      apply_user_restriction "/etc/cron.allow" "/etc/cron.deny" "cron"
+      apply_user_restriction "/etc/at.allow" "/etc/at.deny" "at"
+    fi
     apply_cron_log_permissions
 
     # Permisos y allow/deny no requieren reiniciar crond; evitar interrupciones innecesarias.
