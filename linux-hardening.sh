@@ -27,6 +27,7 @@ SCRIPT_VERSION=1.4.26
 AUTO_FIX=false
 AUDIT_MODE=false
 MODULE=all
+ORANGEBOX_OS_VERSION=""
 RUN_ID="$(date +%Y%m%d-%H%M%S)-${BASHPID}"
 BACKUP_DIR=/var/backups/orangebox-linux-hardening/$RUN_ID
 FIXED=0
@@ -92,6 +93,7 @@ detect_os(){
 
   case "$OS_ID" in rhel|centos|rocky|almalinux|ol|oracle) ;; *) [[ "$ID_LIKE" == *rhel* ]] || die "Distribución no soportada: $OS_ID";; esac
   case "$OS_VERSION" in 6|7|8|9|10) ;; *) die "Versión no soportada: $OS_VERSION";; esac
+  ORANGEBOX_OS_VERSION="$OS_VERSION"; export ORANGEBOX_OS_VERSION
   if [ "${PENDING_ONLY_AUDIT:-false}" = true ]; then
     echo -e "$BLUE[INFO]$NC Detectado: $OS_ID $OS_VERSION"
   else
