@@ -814,12 +814,16 @@ persistent_audit_rules_ready() {
 }
 
 audit_rules_ready() {
-  local auditctl="" key
+  local auditctl="" key loaded_rules=""
   auditctl="$(get_auditctl_path)"
   [ -n "$auditctl" ] || return 1
+  # Capture all rules before searching. grep -q on a live pipe can close it
+  # early; under pipefail the auditctl writer may receive SIGPIPE and turn
+  # a present rule into a false negative.
+  loaded_rules="$("$auditctl" -l 2>/dev/null)" || return 1
   local required_keys=(time-change identity system-locale logins session perm_mod access mounts delete scope modules)
   for key in "${required_keys[@]}"; do
-    if ! "$auditctl" -l 2>/dev/null | grep -q -- "$key"; then
+    if ! grep -Fq -- "$key" <<< "$loaded_rules"; then
       if { [ "$key" = logins ] || [ "$key" = session ]; } && ! audit_key_has_existing_watch_path "$key"; then
         continue
       fi
@@ -929,13 +933,18 @@ legacy_audit_rules_check() {
     WARNINGS=$((WARNINGS + 1))
   fi
 
-  local AUDITCTL check key desc
+  local AUDITCTL check key desc loaded_rules=""
   AUDITCTL="$(get_auditctl_path)"
   if [ -z "$AUDITCTL" ]; then
     echo -e "${RED}[!] auditctl no está disponible; no se pueden verificar las reglas cargadas${NC}"
     WARNINGS=$((WARNINGS + 1))
     return 0
   fi
+  loaded_rules="$("$AUDITCTL" -l 2>/dev/null)" || {
+    echo -e "${RED}[!] No se pudo obtener la lista de reglas cargadas mediante auditctl -l${NC}"
+    WARNINGS=$((WARNINGS + 1))
+    return 0
+  }
 
   echo -e "\n${BLUE}[*] Reglas legacy cargadas en memoria...${NC}"
   local rules_checks=(
@@ -954,7 +963,7 @@ legacy_audit_rules_check() {
   for check in "${rules_checks[@]}"; do
     key="${check%%:*}"
     desc="${check#*:}"
-    if "$AUDITCTL" -l 2>/dev/null | grep -q -- "$key"; then
+    if grep -Fq -- "$key" <<< "$loaded_rules"; then
       echo -e "${GREEN}[✓] $desc - OK${NC}"
     else
       echo -e "${RED}[!] $desc - NO CONFIGURADO${NC}"

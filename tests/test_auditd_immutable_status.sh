@@ -32,6 +32,13 @@ case "${1:-}" in
       '-a always,exit -S unlink -k delete' \
       '-w /etc/sudoers -p wa -k scope' \
       '-w /sbin/insmod -p x -k modules'
+    # Force enough output to exceed a pipe buffer. A grep -q consumer that
+    # exits early would SIGPIPE this writer under pipefail.
+    i=0
+    while [ "$i" -lt 8192 ]; do
+      printf '# filler rule output %s\n' "$i"
+      i=$((i + 1))
+    done
     ;;
   -s)
     if [ "${AUDITCTL_TEST_ENABLED:-}" = "missing" ]; then
