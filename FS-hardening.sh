@@ -678,7 +678,7 @@ main() {
 
   local mount_point required_opts
   for mount_point in /opt /var /tmp /boot /home /var/log /var/tmp /var/ossec /var/log/audit; do
-    if awk -v mp="$mount_point" '$2==mp {found=1} END {exit !found}' /proc/mounts
+    if awk -v mp="$mount_point" '$2==mp {found=1} END {exit !found}' /proc/mounts; then
       required_opts="${MOUNT_REQUIREMENTS[$mount_point]}"
       [ -z "$required_opts" ] || check_mount_options "$mount_point" "$required_opts"
     fi
